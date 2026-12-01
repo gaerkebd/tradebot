@@ -129,6 +129,15 @@ def cmd_train(cfg, args):
     return s
 
 
+def cmd_eod(cfg, args):
+    from tradebot.niches.eod import run_eod
+
+    s = run_eod(cfg, max_folds=args.max_folds)
+    s.pop("folds_detail", None)
+    s["report"] = str(Path(cfg.train.tracking.trials_ledger).parent / "eod_report.md")
+    return s
+
+
 def cmd_readiness(cfg, args):
     from tradebot.checks.readiness import run_readiness
 
@@ -152,6 +161,7 @@ COMMANDS = {
     "features": cmd_features,
     "backtest": cmd_backtest,
     "train": cmd_train,
+    "eod": cmd_eod,
     "readiness": cmd_readiness,
     "status": cmd_status,
 }

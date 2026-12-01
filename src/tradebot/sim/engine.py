@@ -36,6 +36,7 @@ class MarketArrays:
     sigma: np.ndarray  # (T, N) per-minute vol for impact (rv_60), may contain nan
     is_etf: np.ndarray  # (N,)
     extra: dict[str, np.ndarray] = field(default_factory=dict)  # other (T, N) matrices, e.g. features/signals
+    session_dates: np.ndarray | None = None  # (T,) session date of each bar
 
     @property
     def T(self) -> int:
@@ -93,6 +94,7 @@ def arrays_from_frame(df: pl.DataFrame, is_etf_fn, extra_cols: list[str] | None 
         sigma=sigma,
         is_etf=np.array([bool(is_etf_fn(s)) for s in symbols]),
         extra={c: mat(c) for c in extra_cols},
+        session_dates=sess,
     )
 
 

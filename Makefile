@@ -7,8 +7,8 @@ READINESS_FLAGS ?=
 export MLFLOW_DISABLE_AGENT_HINT=1
 export MLFLOW_ALLOW_FILE_STORE=true
 
-.PHONY: help install test ingest clean-data label label-dry features update backtest train readiness readiness-full all \
-        synthetic-ingest synthetic-clean synthetic-label synthetic-features synthetic-backtest synthetic-train synthetic-readiness synthetic-all \
+.PHONY: help install test ingest clean-data label label-dry features update backtest train eod readiness readiness-full all \
+        synthetic-ingest synthetic-clean synthetic-label synthetic-features synthetic-backtest synthetic-train synthetic-eod synthetic-readiness synthetic-all \
         agreement status
 
 help:
@@ -22,6 +22,7 @@ help:
 	@echo "  make update         ingest + clean-data + label + features (daily)"
 	@echo "  make readiness      run the training-readiness gate"
 	@echo "  make train          walk-forward LightGBM (only after the gate passes)"
+	@echo "  make eod            niche 1: end-of-day ETF momentum walk-forward + report"
 	@echo "  make all            everything above, in order"
 	@echo "Offline: make synthetic-all  (same pipeline on a synthetic market, no keys needed)"
 
@@ -49,6 +50,8 @@ backtest: $(PY)
 	$(TB) backtest
 train: $(PY)
 	$(TB) train
+eod: $(PY)
+	$(TB) eod
 readiness: $(PY)
 	$(TB) readiness $(READINESS_FLAGS)
 readiness-full: $(PY)
@@ -71,6 +74,8 @@ synthetic-backtest: $(PY)
 	$(TB) backtest --synthetic
 synthetic-train: $(PY)
 	$(TB) train --synthetic
+synthetic-eod: $(PY)
+	$(TB) eod --synthetic
 synthetic-readiness: $(PY)
 	$(TB) readiness --synthetic $(READINESS_FLAGS)
 synthetic-all: synthetic-ingest synthetic-clean synthetic-label synthetic-features synthetic-readiness

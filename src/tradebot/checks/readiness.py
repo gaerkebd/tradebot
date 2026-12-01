@@ -413,6 +413,42 @@ def c_positive_control(cfg, summary: dict | None):
                 f"beats baselines {summary.get('beats_baselines')}")
 
 
+# ---------------------------------------------------------------- niche 1: end-of-day ETF momentum
+def c_eod_truncation(cfg, cuts: int):
+    from tradebot.niches.eod import truncation_probe
+
+    bad = truncation_probe(cfg, cuts)
+    return not bad, f"{cuts} sessions recomputed from minutes cut at the 15:30 decision" + (f"; DIFFERENCES {bad[:5]}" if bad else "; no feature changed")
+
+
+def c_eod_execution(cfg):
+    from tradebot.features.build import arrays_from_store
+    from tradebot.niches.eod import eod_dataset, execution_audit, policies, simulate
+    from tradebot.train.loop import all_sessions
+
+    ss = all_sessions(cfg)
+    start = ss[max(0, len(ss) - 64)]
+    rows = eod_dataset(cfg).filter(pl.col("session") >= start)
+    m = arrays_from_store(cfg, [], start=start, symbols=sorted(rows["symbol"].unique().to_list()))
+    d, short = policies(rows, None, 1.0, 0, 0)["rule_long_short"]
+    a = execution_audit(cfg, m, simulate(cfg, m, rows, d, short))
+    trades = int((d != 0).sum())
+    ok = a["ok"] and a["entries"] >= 0.98 * trades
+    return ok, (f"{trades} ETF-days: {a['entries']} entries, {a['exits']} closing-price exits, {a['delayed_entries']} fills after a no-volume 15:30 bar; "
+                f"fills before 15:30 {a['fills_before_1530']}, cuts before the close {a['cuts_before_close']}, exits off the close {a['exits_off_close']}, "
+                f"overnight {a['overnight']}")
+
+
+def c_eod_positive_control(cfg, folds: int | None):
+    from tradebot.niches.eod import run_eod
+
+    s = run_eod(cfg, max_folds=folds, track=False)
+    p = s["policies"]
+    ok = (s["auc_mean"] > 0.51) and p["rule_long_short"]["net_pnl"] > p["random"]["net_pnl"] and s["model_beats_rule_and_baselines"]
+    return ok, (f"planted EOD effect recovered: AUC {s['auc_mean']:.4f}; net PnL model {p['model_long_short']['net_pnl']:.0f}, "
+                f"rule {p['rule_long_short']['net_pnl']:.0f}, random {p['random']['net_pnl']:.0f}")
+
+
 # ---------------------------------------------------------------- repro + code
 def c_determinism(cfg):
     from tradebot.train.loop import walk_forward
@@ -486,6 +522,11 @@ def run_readiness(cfg, synthetic: bool = False, fresh_clone: bool = False, quick
             return c_positive_control(cfg, summ["s"])
 
         run("Baselines", "Positive control", "synthetic only: the loop recovers the planted edges and beats baselines", pc)
+    run("EOD niche", "EOD truncation", "end-of-day features identical when minutes after 15:30 are removed", lambda: c_eod_truncation(cfg, 20 if quick else 50))
+    run("EOD niche", "EOD execution", "entries only at the 15:30 open, exits only at the close, 2 fills per ETF-day", lambda: c_eod_execution(cfg))
+    if synthetic:
+        run("EOD niche", "EOD positive control", "synthetic only: planted end-of-day effect recovered; model beats rule and baselines",
+            lambda: c_eod_positive_control(cfg, 2 if quick else None))
     run("Repro", "Determinism", "same config + seed -> identical metrics hash", lambda: c_determinism(cfg))
     if fresh_clone:
         run("Repro", "Fresh clone", "git clone -> make -> gate passes with no manual steps", lambda: c_fresh_clone(cfg, synthetic))

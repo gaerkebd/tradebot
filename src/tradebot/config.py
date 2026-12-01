@@ -143,6 +143,16 @@ class TrackingCfg(BaseModel):
     trials_ledger: str = "runs/trials.jsonl"
 
 
+class EodCfg(BaseModel):
+    symbols: list[str] = Field(default_factory=lambda: ["SPY", "QQQ", "IWM", "DIA"])
+    decision_bars_before_close: int = 31
+    position_frac: float = 0.20
+    entry_edge_bps: float = 1.0
+    cost_bps: float = 1.5
+    random_seeds: int = 10
+    lgbm: dict[str, Any] = Field(default_factory=dict)
+
+
 class TrainCfg(BaseModel):
     seed: int = 42
     feature_version: str = "v0"
@@ -153,6 +163,7 @@ class TrainCfg(BaseModel):
     baselines: BaselineCfg = BaselineCfg()
     lgbm: dict[str, Any] = Field(default_factory=dict)
     tracking: TrackingCfg = TrackingCfg()
+    eod: EodCfg = EodCfg()
 
 
 class Config(BaseModel):

@@ -221,4 +221,5 @@ def arrays_from_store(cfg, extra_cols: list[str] | None = None, start=None, end=
         open=mats["open"], high=mats["high"], low=mats["low"], close=mats["close"],
         volume=np.nan_to_num(mats["volume"], nan=0.0), sigma=sigma,
         is_etf=np.array([bool(cfg.universe.is_etf(s)) for s in syms]), extra={c: mats[c] for c in extra_cols},
+        session_dates=times["session"].to_numpy(),
     )

@@ -7,7 +7,9 @@ AFTER it is published.
 
 It also plants two small, known edges so the gate can run a *positive control*:
   * short-term momentum in single stocks (an EMA of recent idiosyncratic shocks), and
-  * a post-publication drift in the direction of a headline's tone.
+  * a post-publication drift in the direction of a headline's tone, and
+  * end-of-day market momentum in ETFs: the last half hour drifts with the day's return so far
+    (the published hedging-flow effect).
 If the training loop cannot find these, it cannot be trusted to find real ones.
 """
 from __future__ import annotations
@@ -28,6 +30,7 @@ MOMENTUM_SPAN = 30
 NEWS_DRIFT = 0.30  # x sigma per minute, times tone, for NEWS_MINUTES after publication
 NEWS_MINUTES = 20
 NEWS_LAG_MIN = 1
+EOD_KAPPA = 0.06  # ETFs: last-30-minute drift = EOD_KAPPA x return from previous close to 15:30
 
 
 def _u_shape(k: np.ndarray, n: np.ndarray) -> np.ndarray:
@@ -112,6 +115,13 @@ class SyntheticSource:
                     }
                 )
             gap = beta * mkt_gap + srng.normal(0, 0.004 * idio_scale, n_sess)
+            if is_etf:
+                starts = np.nonzero(first)[0]
+                for si, a in enumerate(starts):
+                    nmin = int(n[a])
+                    dec = a + nmin - 30  # bars a .. dec-1 are known at the 15:30 decision
+                    r_day = (gap[si] if si > 0 else 0.0) + r[a:dec].sum()
+                    r[dec : a + nmin] += EOD_KAPPA * r_day / 30.0
             logp = np.cumsum(r)
             # add overnight gaps at session starts
             gap_series = np.zeros(T)
