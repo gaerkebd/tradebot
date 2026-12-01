@@ -1,0 +1,59 @@
+# Fixed research universe (~50 liquid US symbols).
+# KNOWN BIAS: survivorship. Single stocks are today's large caps; results on them
+# are optimistic. ETFs carry little of this bias. Every report labels it.
+market_proxies: [SPY, QQQ]
+
+etfs:
+  - SPY
+  - QQQ
+  - IWM
+  - DIA
+  - XLK
+  - XLF
+  - XLE
+  - XLV
+  - XLY
+  - XLP
+  - XLI
+  - XLU
+  - XLB
+  - XLRE
+  - XLC
+
+# symbol: sector ETF used for relative-strength features
+stocks:
+  AAPL: XLK
+  MSFT: XLK
+  NVDA: XLK
+  AVGO: XLK
+  AMD: XLK
+  ORCL: XLK
+  CRM: XLK
+  ADBE: XLK
+  INTC: XLK
+  QCOM: XLK
+  AMZN: XLY
+  TSLA: XLY
+  HD: XLY
+  NKE: XLY
+  MCD: XLY
+  GOOGL: XLC
+  META: XLC
+  NFLX: XLC
+  DIS: XLC
+  JPM: XLF
+  BAC: XLF
+  GS: XLF
+  V: XLF
+  MA: XLF
+  XOM: XLE
+  CVX: XLE
+  UNH: XLV
+  JNJ: XLV
+  LLY: XLV
+  PFE: XLV
+  WMT: XLP
+  COST: XLP
+  KO: XLP
+  BA: XLI
+  CAT: XLI

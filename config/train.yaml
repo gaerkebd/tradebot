@@ -1,0 +1,37 @@
+seed: 42
+feature_version: v0
+sample_stride_minutes: 5   # training rows: one decision every N minutes (labels overlap anyway)
+label:
+  horizon_minutes: 15
+  cost_bps: 3.0           # flat round-trip estimate subtracted from the label
+  barrier_k: 1.5          # triple-barrier width in sigma units
+splits:
+  train_months: 24
+  val_months: 3
+  test_months: 3
+  step_months: 3
+  embargo_sessions: 1
+  vault_months: 12        # most recent months, untouched until the final test
+policy:
+  entry_edge_bps: 2.0     # enter when predicted net edge beats this
+  target_vol_frac: 0.10   # inverse-vol sizing: fraction of equity per unit sigma
+  hold_minutes: 15
+baselines:
+  random_seeds: 5
+  momentum_threshold: 0.002
+lgbm:
+  objective: regression
+  learning_rate: 0.05
+  num_leaves: 31
+  min_data_in_leaf: 500
+  feature_fraction: 0.8
+  bagging_fraction: 0.8
+  bagging_freq: 1
+  lambda_l2: 1.0
+  num_boost_round: 400
+  early_stopping_rounds: 30
+  verbose: -1
+  num_threads: 2          # fixed for reproducible results
+tracking:
+  mlflow_uri: runs/mlruns
+  trials_ledger: runs/trials.jsonl
