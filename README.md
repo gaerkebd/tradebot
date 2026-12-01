@@ -18,9 +18,33 @@ make label                   # label headlines (Batch API, capped by news.max_sp
 make features                # point-in-time features + labels
 make readiness               # the gate; writes readiness_report.md
 make train                   # walk-forward LightGBM, only after the gate passes
+make eod                     # niche 1: end-of-day ETF momentum report
 ```
 
 Daily: `make update` (same code path as the backfill; finished months are skipped).
+
+## Local setup (one time)
+
+You need a machine that can reach Alpaca, so this runs locally, not in Claude's workspace.
+
+- **Windows:** use WSL2 (`wsl --install` in an admin PowerShell, reboot, open "Ubuntu"). Then
+  `sudo apt install -y make git python3-venv` and `curl -LsSf https://astral.sh/uv/install.sh | sh`.
+  Keep the repo inside the Linux filesystem (`~/tradebot`), not under `/mnt/c`, or Parquet I/O is slow.
+- **macOS:** `xcode-select --install`, then install uv (same curl line).
+- **VS Code (optional):** install the Python extension (and the WSL extension on Windows), open the
+  folder, and pick `.venv/bin/python` as the interpreter. The Test panel picks up `tests/`.
+- **GitHub (recommended):** create an empty *private* repo, then `git remote add origin <url>` and
+  `git push -u origin main`. CI (`.github/workflows/ci.yml`) runs the tests and the synthetic gate on
+  every push. Never commit `.env`; it is git-ignored.
+- **Disk/RAM:** ~5 GB of data for 50 symbols x 7 years; 8 GB RAM works, 16 GB is comfortable.
+
+## Niche 1: end-of-day ETF momentum (`make eod`)
+
+Decide at 15:30 from the return since the previous close; enter at the 15:30 open; exit at the
+close. Runs on the 15 index/sector ETFs in `train.yaml: eod.symbols`. Compares, after costs:
+LightGBM (long/short and long-only), the published rule `sign(return since prior close)`,
+always-long, random direction, and never-trade. Writes `runs/eod_report.md`, including a per-year
+table that shows whether the published edge has decayed. Long/short policies need a margin account.
 
 ## Layout
 
@@ -33,6 +57,7 @@ src/tradebot/
   sim/           costs, portfolio (accounting identity), engine (event loop), strategies, env (Gymnasium)
   risk/          hard limits
   train/         purged walk-forward splits, LightGBM loop, baselines, metrics (deflated Sharpe)
+  niches/        eod.py: end-of-day ETF momentum (dataset, policies, decay table, report)
   checks/        golden simulator scenarios, readiness gate
 tests/           pytest + Hypothesis
 ```
