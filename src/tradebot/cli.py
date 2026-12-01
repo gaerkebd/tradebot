@@ -103,25 +103,21 @@ def cmd_features(cfg, args):
 
 def cmd_backtest(cfg, args):
     import numpy as np
-    import polars as pl
 
-    from tradebot.features.build import load_features
-    from tradebot.sim.engine import Simulator, arrays_from_frame
+    from tradebot.features.build import arrays_from_store
+    from tradebot.sim.engine import Simulator
     from tradebot.sim.strategies import HoldingSignal
     from tradebot.train.loop import sizing
     from tradebot.train.metrics import summarize
 
     t0 = time.time()
-    df = load_features(cfg, columns=["symbol", "ts", "session", "minute_of_session", "session_minutes", "open", "high", "low", "close", "volume", "rv_60", "rv_15", "ret_15"])
-    m = arrays_from_frame(df, cfg.universe.is_etf, ["ret_15"])
-    del df
+    m = arrays_from_store(cfg, ["ret_15"])
     ref = float(np.nanmedian(m.sigma))
     entry = np.nan_to_num(m.extra["ret_15"]) > cfg.train.baselines.momentum_threshold
     res = Simulator(cfg.sim, m).run(HoldingSignal(entry, cfg.train.policy.hold_minutes, sizing(cfg, m.sigma, ref)), check_every=50)
     out = summarize(res, cfg.sim.initial_cash)
     out["seconds"] = round(time.time() - t0, 1)
     out["bars"], out["symbols"] = m.T, m.N
-    _ = pl
     return out
 
 

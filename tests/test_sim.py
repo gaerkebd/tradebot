@@ -127,3 +127,16 @@ def test_gym_env(synth):
         _, _, done, _, info = env.step(1)
         steps += 1
     assert info["position"] == 0.0 and steps > 30
+
+
+def test_streaming_pivot_matches_in_memory(synth):
+    from tradebot.features.build import arrays_from_store, load_features
+
+    cols = ["symbol", "ts", "session", "minute_of_session", "session_minutes", "open", "high", "low", "close", "volume", "rv_60", "rv_15", "ret_15"]
+    df = load_features(synth, columns=cols)
+    a = arrays_from_frame(df, synth.universe.is_etf, ["ret_15"])
+    b = arrays_from_store(synth, ["ret_15"])
+    assert a.symbols == b.symbols and (a.ts == b.ts).all() and (a.session_id == b.session_id).all()
+    for name in ("open", "close", "volume", "sigma"):
+        assert np.array_equal(getattr(a, name), getattr(b, name), equal_nan=True)
+    assert np.array_equal(a.extra["ret_15"], b.extra["ret_15"], equal_nan=True)

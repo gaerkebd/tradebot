@@ -29,7 +29,11 @@ META_COLS = ["symbol", "ts", "session", "minute_of_session", "session_minutes", 
 
 
 def session_range(clean_root) -> pl.DataFrame:
-    b = read_clean_bars(clean_root, None).select(pl.col("session").min().alias("a"), pl.col("session").max().alias("b"))
+    """First..last session in the clean store, read lazily (only the `session` column)."""
+    files = sorted((Path(clean_root) / "bars").glob("symbol=*/year=*/data.parquet"))
+    if not files:
+        raise FileNotFoundError(f"no clean bars under {clean_root}")
+    b = pl.scan_parquet(files).select(pl.col("session").min().alias("a"), pl.col("session").max().alias("b")).collect()
     return sessions(b["a"][0], b["b"][0])
 
 
@@ -173,3 +177,48 @@ def verify_features(cfg) -> tuple[bool, list[str]]:
 
 
 _ = date  # keep import for type hints in callers
+
+
+def arrays_from_store(cfg, extra_cols: list[str] | None = None, start=None, end=None, symbols: list[str] | None = None):
+    """Build simulator matrices one symbol at a time, so a full multi-year, 50-symbol backtest
+    never holds the long-format frame in memory."""
+    import numpy as np
+
+    from tradebot.sim.engine import MarketArrays
+
+    extra_cols = extra_cols or []
+    d = features_dir(cfg)
+    files = sorted(d.glob("*.parquet"))
+    if symbols is not None:
+        files = [f for f in files if f.stem in set(symbols)]
+    lf = pl.scan_parquet(files)
+    if start is not None:
+        lf = lf.filter(pl.col("session") >= start)
+    if end is not None:
+        lf = lf.filter(pl.col("session") < end)
+    times = lf.select("ts", "session", "minute_of_session", "session_minutes").unique(subset=["ts"]).collect().sort("ts")
+    T, N = times.height, len(files)
+    tix = times.select("ts").with_row_index("_ti")
+    base = ["open", "high", "low", "close", "volume", "rv_60", "rv_15"]
+    mats = {c: np.full((T, N), np.nan) for c in base + extra_cols}
+    syms = []
+    for j, f in enumerate(files):
+        q = pl.scan_parquet(f)
+        if start is not None:
+            q = q.filter(pl.col("session") >= start)
+        if end is not None:
+            q = q.filter(pl.col("session") < end)
+        part = q.select("ts", *[c for c in base + extra_cols]).collect().join(tix, on="ts", how="inner")
+        ti = part["_ti"].to_numpy()
+        for c in mats:
+            mats[c][ti, j] = part[c].cast(pl.Float64).fill_null(np.nan).to_numpy()
+        syms.append(f.stem)
+    _, session_id = np.unique(times["session"].to_numpy(), return_inverse=True)
+    sigma = np.where(np.isnan(mats["rv_60"]), mats["rv_15"], mats["rv_60"])
+    return MarketArrays(
+        symbols=syms, ts=times["ts"].to_numpy(), session_id=session_id.astype(int),
+        minutes_to_close=(times["session_minutes"] - times["minute_of_session"] - 1).to_numpy().astype(int),
+        open=mats["open"], high=mats["high"], low=mats["low"], close=mats["close"],
+        volume=np.nan_to_num(mats["volume"], nan=0.0), sigma=sigma,
+        is_etf=np.array([bool(cfg.universe.is_etf(s)) for s in syms]), extra={c: mats[c] for c in extra_cols},
+    )
