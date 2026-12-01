@@ -143,3 +143,23 @@ def test_synthetic_is_deterministic(synth):
     s, e = datetime(2024, 3, 1, tzinfo=timezone.utc), datetime(2024, 3, 5, tzinfo=timezone.utc)
     assert a.fetch_bars("AAPL", s, e).equals(b.fetch_bars("AAPL", s, e))
     assert np.isclose(a.fetch_daily("AAPL", s, e)["close"][-1], a.fetch_bars("AAPL", s, e)["close"][-1])
+
+
+def test_partial_month_is_never_marked_complete(tmp_path):
+    from tradebot.config import load_config
+    from tradebot.data.ingest import ingest
+    from tradebot.data.schema import BAR_COLUMNS, DIVIDEND_COLUMNS, NEWS_COLUMNS, SPLIT_COLUMNS, empty
+
+    class Fake:
+        name, calls_per_chunk = "fake", 0
+        fetch_bars = staticmethod(lambda *a: empty(BAR_COLUMNS))
+        fetch_daily = staticmethod(lambda *a: empty(BAR_COLUMNS))
+        fetch_news = staticmethod(lambda *a: empty(NEWS_COLUMNS))
+        fetch_splits = staticmethod(lambda *a: empty(SPLIT_COLUMNS))
+        fetch_dividends = staticmethod(lambda *a: empty(DIVIDEND_COLUMNS))
+
+    cfg = load_config(base=tmp_path)
+    ingest(cfg, Fake(), ["AAPL"], date(2023, 12, 1), date(2024, 1, 16), news=False, progress=False)
+    m = Manifest(tmp_path / "data/raw/_manifest.json")
+    assert m.done("bars/AAPL/2023-12")          # full month, in the past
+    assert not m.done("bars/AAPL/2024-01")      # range ended mid-month: must be re-fetched next run

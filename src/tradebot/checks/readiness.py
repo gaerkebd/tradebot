@@ -192,8 +192,8 @@ def c_news_timing(cfg, n_rows: int = 500):
         ts = np.datetime64(r["ts"].replace(tzinfo=None), "us")
         so = s_map[r["session"]]
         open_ts = np.datetime64(so["open_ts"].replace(tzinfo=None), "us")
-        lo = max(ts - np.timedelta64(60, "m"), open_ts)
-        hi = ts + np.timedelta64(1, "m")
+        hi = ts + np.timedelta64(1, "m")  # decision time = bar close
+        lo = max(hi - np.timedelta64(60, "m"), open_ts)  # the 60 minutes ending at the decision
         expect = int(((a > lo) & (a <= hi)).sum())
         if expect != int(round(r["news_count_60"])):
             mismatch += 1
@@ -427,7 +427,9 @@ def c_fresh_clone(cfg, synthetic: bool):
     dst = tmp / "tradebot"
     subprocess.run(["git", "clone", "-q", str(ROOT), str(dst)], check=True)
     target = "synthetic-all" if synthetic else "all"
-    env = {**os.environ, "MLFLOW_DISABLE_AGENT_HINT": "1"}
+    env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
+    env["PATH"] = os.pathsep.join(x for x in env.get("PATH", "").split(os.pathsep) if not x.startswith(str(ROOT)))
+    env["MLFLOW_DISABLE_AGENT_HINT"] = "1"
     p = subprocess.run(["make", target, "READINESS_FLAGS=--quick"], cwd=dst, capture_output=True, text=True, env=env, timeout=7200)
     tail = (p.stdout + p.stderr)[-800:]
     return p.returncode == 0, f"git clone -> make {target} in {dst}: exit {p.returncode}" + ("" if p.returncode == 0 else f"\n{tail}")

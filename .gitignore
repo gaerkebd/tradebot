@@ -2,11 +2,11 @@
 __pycache__/
 *.pyc
 .env
-data/
-data_synth/
-runs/
-runs_synth/
-mlruns/
+/data/
+/data_synth/
+/runs/
+/runs_synth/
+/mlruns/
 .coverage
 .coverage.json
 .hypothesis/

@@ -53,14 +53,19 @@ class MarketArrays:
 def arrays_from_frame(df: pl.DataFrame, is_etf_fn, extra_cols: list[str] | None = None) -> MarketArrays:
     """Pivot a long (symbol, ts, ...) frame (features or panel) into aligned (T, N) matrices."""
     extra_cols = extra_cols or []
-    df = df.sort("ts", "symbol")
     symbols = sorted(df["symbol"].unique().to_list())
     times = df.select("ts", "session", "minute_of_session", "session_minutes").unique(subset=["ts"]).sort("ts")
     T, N = times.height, len(symbols)
-    t_index = {v: i for i, v in enumerate(times["ts"].to_list())}
-    s_index = {s: j for j, s in enumerate(symbols)}
-    ti = np.fromiter((t_index[v] for v in df["ts"].to_list()), dtype=np.int64, count=df.height)
-    si = np.fromiter((s_index[v] for v in df["symbol"].to_list()), dtype=np.int64, count=df.height)
+    sym_idx = pl.DataFrame({"symbol": symbols, "_si": np.arange(N, dtype=np.int64)})
+    keyed = (
+        df.select("ts", "symbol")
+        .with_row_index("_row")
+        .join(times.select("ts").with_row_index("_ti"), on="ts", how="left")
+        .join(sym_idx, on="symbol", how="left")
+        .sort("_row")
+    )
+    ti = keyed["_ti"].to_numpy().astype(np.int64)
+    si = keyed["_si"].to_numpy().astype(np.int64)
 
     def mat(col: str, fill=np.nan) -> np.ndarray:
         m = np.full((T, N), fill, dtype=float)
