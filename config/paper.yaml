@@ -1,0 +1,64 @@
+# Paper trading on REAL market data. Nothing here can place a real order: the code has no
+# broker/trading client at all, fills are simulated locally with the cost model in sim.yaml.
+feed: iex                  # free plan: real-time IEX bars. (sip live data needs a paid plan)
+poll_delay_seconds: 6      # wait this long after a minute closes before asking for its bar
+warmup_sessions: 12        # recent sessions fetched at start-up so features have history
+iex_volume_multiplier: 30  # ASSUMPTION: IEX is ~2-4% of consolidated volume; scales fill caps/impact
+capture_news: true         # store raw headlines (no LLM labeling in this repo)
+reconcile: true            # after the close, re-fetch the day's bars and fix late/missing ones
+feature_version: v1
+# symbols: [SPY, QQQ]      # default: everything in universe.yaml
+
+# Each strategy gets its OWN paper account (initial_cash defaults to sim.yaml) so they can be
+# compared fairly. kind: never_trade | session_hold | eod_momentum | intraday_momentum | model
+strategies:
+  - {name: cash, kind: never_trade}
+  - {name: spy_hold, kind: session_hold, params: {symbol: SPY, frac: 0.2}}
+  - name: eod_momentum
+    kind: eod_momentum
+    params:
+      symbols: [SPY, QQQ, IWM, DIA, XLK, XLF, XLE, XLV, XLY, XLP, XLI, XLU, XLB, XLRE, XLC]
+      decide_minutes_to_close: 30   # decide on the 15:29 bar, enter at the 15:30 open, exit at the close
+      position_frac: 0.20
+      entry_edge_bps: 1.0
+  - name: intraday_momentum
+    kind: intraday_momentum
+    params: {threshold: 0.002, hold_minutes: 15, size_frac: 0.05}
+
+# Training pipeline fed by the paper trader's own data. Jobs are queued automatically after
+# sessions are finalized; `tradebot train` (or `tradebot run`) executes them.
+pipeline:
+  horizon_minutes: 15
+  cost_bps: 3.0
+  barrier_k: 1.5
+  sample_stride_minutes: 5
+  min_sessions: 20
+  retrain_every_sessions: 5
+  valid_sessions: 4
+  embargo_sessions: 1
+  entry_edge_bps: 2.0
+  auto_shadow: true
+  max_shadow_models: 2
+  seed: 42
+  lgbm:
+    objective: regression
+    learning_rate: 0.05
+    num_leaves: 15
+    min_data_in_leaf: 200
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 5.0
+    num_boost_round: 300
+    early_stopping_rounds: 30
+    verbose: -1
+    num_threads: 2
+
+# Offline fake market used by `tradebot replay --synthetic` and the tests (no keys needed).
+synthetic:
+  start: "2024-01-02"
+  end: "2025-12-31"
+  symbols: [SPY, QQQ, XLK, XLF, AAPL, MSFT, JPM, NVDA]
+  seed: 7
+  missing_minute_rate: 0.002
+  split: {symbol: NVDA, date: "2025-06-10", ratio: 10}

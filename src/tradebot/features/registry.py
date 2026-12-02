@@ -2,14 +2,12 @@
 
 Every feature group declares its output columns and lookback, and is a pure function of a
 single symbol's `Inputs`. Before any build, each group is PROBED: features are computed on
-the full inputs and on inputs truncated at random cut points T (bars with ts <= T, news
-available by T + 1 minute). Any value at ts <= T that differs means the group read the
+the full inputs and on inputs truncated at random cut points T (bars with ts <= T). Any value at ts <= T that differs means the group read the
 future, and the registry refuses it.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
 from typing import Callable
 
 import numpy as np
@@ -26,18 +24,11 @@ class Inputs:
 
     panel: pl.DataFrame  # one symbol, filled minute panel with adj_* columns, sorted by ts
     market: pl.DataFrame  # ts -> market context columns (computed from ETF panels, point-in-time)
-    news: pl.DataFrame  # labeled headlines for this symbol: available_at, sentiment, relevance
     sessions: pl.DataFrame
     sector: str | None = None
 
     def truncate(self, T) -> "Inputs":
-        cut_news = T + timedelta(minutes=1)
-        return replace(
-            self,
-            panel=self.panel.filter(pl.col("ts") <= T),
-            market=self.market.filter(pl.col("ts") <= T),
-            news=self.news.filter(pl.col("available_at") <= cut_news) if self.news.height else self.news,
-        )
+        return replace(self, panel=self.panel.filter(pl.col("ts") <= T), market=self.market.filter(pl.col("ts") <= T))
 
 
 @dataclass
@@ -108,7 +99,7 @@ def probe(reg: Registry, inp: Inputs, cuts: int = 5, seed: int = 0, only: list[s
 
 
 def _shuffled(inp: Inputs, T, rng) -> Inputs:
-    """Permute every value AFTER T (bars, market context, news contents). Nothing at or before T may change."""
+    """Permute every value AFTER T (bars, market context). Nothing at or before T may change."""
     def perm(df: pl.DataFrame, tcol: str, skip: set[str]) -> pl.DataFrame:
         if df.height == 0:
             return df
@@ -120,12 +111,4 @@ def _shuffled(inp: Inputs, T, rng) -> Inputs:
         return pl.concat([df.filter(pl.col(tcol) <= T), shuffled]).sort(tcol)
 
     keys = {"ts", "symbol", "session", "minute_of_session", "session_minutes", "close_ts", "half_day"}
-    news = inp.news
-    if news.height:
-        cut = T + timedelta(minutes=1)
-        later = news.filter(pl.col("available_at") > cut)
-        if later.height > 1:
-            o = rng.permutation(later.height)
-            later = later.with_columns(pl.Series("sentiment", later["sentiment"].to_numpy()[o]))
-        news = pl.concat([news.filter(pl.col("available_at") <= cut), later]).sort("available_at")
-    return replace(inp, panel=perm(inp.panel, "ts", keys), market=perm(inp.market, "ts", {"ts"}), news=news)
+    return replace(inp, panel=perm(inp.panel, "ts", keys), market=perm(inp.market, "ts", {"ts"}))

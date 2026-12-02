@@ -1,16 +1,15 @@
 from datetime import date, datetime, timezone
 
-import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
 
 from tradebot.data.calendar import attach_session, minute_grid, sessions
 from tradebot.data.corporate import forward_adjust
-from tradebot.data.ingest import Manifest, RateLimiter, month_chunks, with_retries
-from tradebot.data.schema import BAR_COLUMNS, conform
-from tradebot.data.store import read_clean_bars, snapshot, verify_snapshot, write_parquet_atomic
-from tradebot.data.validate import validate_symbol
+from tradebot.data.net import RateLimiter, with_retries
+from tradebot.data.sources.alpaca import AlpacaSource, bars_frame_from_alpaca
+from tradebot.data.sources.synthetic import SyntheticSource
+from tradebot.config import load_config
 
 
 def test_calendar_half_day_and_grid():
@@ -32,8 +31,7 @@ def test_attach_session_drops_extended_hours():
 
 
 def test_rate_limiter_waits():
-    now = [0.0]
-    slept = []
+    now, slept = [0.0], []
 
     def sleep(x):
         slept.append(x)
@@ -61,42 +59,6 @@ def test_retries_then_success_and_failure():
         with_retries(lambda: (_ for _ in ()).throw(ValueError("bug")), 5, sleep=lambda s: None)
 
 
-def test_month_chunks():
-    ch = month_chunks(date(2024, 1, 15), date(2024, 3, 2))
-    assert ch == [(date(2024, 1, 15), date(2024, 2, 1)), (date(2024, 2, 1), date(2024, 3, 1)), (date(2024, 3, 1), date(2024, 3, 2))]
-
-
-def test_manifest_roundtrip(tmp_path):
-    m = Manifest(tmp_path / "m.json")
-    m.record("bars/A/2024-01", 10, "abc", complete=True)
-    m.record("bars/A/2024-02", 5, "def", complete=False)
-    m2 = Manifest(tmp_path / "m.json")
-    assert m2.done("bars/A/2024-01") and not m2.done("bars/A/2024-02") and not m2.done("x")
-
-
-def _bars(n=5, start="2024-11-27 14:30"):
-    ts = pd.date_range(start, periods=n, freq="1min", tz="UTC")
-    return conform(pl.DataFrame({"symbol": ["A"] * n, "ts": ts, "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5, "volume": 100.0}), BAR_COLUMNS)
-
-
-def test_validator_catches_problems():
-    s = sessions("2024-11-27", "2024-11-27")
-    grid = minute_grid(s)
-    good = attach_session(_bars(390), s)
-    rep = validate_symbol(good, grid, "A", 0.99, 0.1)
-    assert rep.hard_ok and rep.coverage == 1.0 and rep.coverage_ok
-    dup = pl.concat([good, good.head(1)]).sort("ts")
-    assert validate_symbol(dup, grid, "A", 0.99, 0.1).duplicate_keys == 1
-    bad = good.with_columns(pl.when(pl.col("minute_of_session") == 3).then(20.0).otherwise(pl.col("low")).alias("low"))
-    assert validate_symbol(bad, grid, "A", 0.99, 0.1).ohlc_violations == 1
-    short = good.filter(pl.col("minute_of_session") < 300)
-    r = validate_symbol(short, grid, "A", 0.99, 0.1)
-    assert not r.coverage_ok and r.gap_days[0]["missing"] == 90
-    jump = good.with_columns(pl.when(pl.col("minute_of_session") == 10).then(20.0).otherwise(pl.col("close")).alias("close"),
-                             pl.when(pl.col("minute_of_session") == 10).then(21.0).otherwise(pl.col("high")).alias("high"))
-    assert len(validate_symbol(jump, grid, "A", 0.99, 0.1).jumps_flagged) == 2
-
-
 def test_forward_adjust_is_continuous_and_point_in_time():
     df = pl.DataFrame({"symbol": ["A"] * 4, "ts": pd.date_range("2024-06-06", periods=4, freq="1D", tz="UTC"),
                        "session": [date(2024, 6, 6), date(2024, 6, 7), date(2024, 6, 10), date(2024, 6, 11)],
@@ -110,56 +72,58 @@ def test_forward_adjust_is_continuous_and_point_in_time():
     assert forward_adjust(df, sp.clear())["adj_close"].to_list() == df["close"].to_list()
 
 
-def test_store_snapshot_detects_change(tmp_path):
-    root = tmp_path / "clean"
-    write_parquet_atomic(_bars(3).with_columns(pl.lit(date(2024, 11, 27)).alias("session")), root / "bars" / "symbol=A" / "year=2024" / "data.parquet")
-    from tradebot.data.store import write_snapshot
-
-    write_snapshot(root, tmp_path / "snaps")
-    assert verify_snapshot(root)[0]
-    assert read_clean_bars(root, ["A"]).height == 3
-    write_parquet_atomic(_bars(4).with_columns(pl.lit(date(2024, 11, 27)).alias("session")), root / "bars" / "symbol=A" / "year=2024" / "data.parquet")
-    ok, _, probs = verify_snapshot(root)
-    assert not ok and probs
-    assert snapshot(root)["hash"]
+def test_synthetic_is_deterministic_and_multi_symbol():
+    cfg = load_config(synthetic=True)
+    cfg.paper.synthetic.start, cfg.paper.synthetic.end = "2024-02-01", "2024-02-29"
+    a, b = SyntheticSource(cfg.paper.synthetic, cfg.universe), SyntheticSource(cfg.paper.synthetic, cfg.universe)
+    s, e = datetime(2024, 2, 5, tzinfo=timezone.utc), datetime(2024, 2, 7, tzinfo=timezone.utc)
+    x = a.fetch_bars(["AAPL", "SPY"], s, e)
+    assert x.equals(b.fetch_bars(["AAPL", "SPY"], s, e))
+    assert set(x["symbol"]) == {"AAPL", "SPY"}
 
 
-def test_synthetic_pipeline_outputs(synth):
-    import json
-    from pathlib import Path
-
-    v = json.loads((Path(synth.data.paths.clean) / "_validation.json").read_text())
-    assert v["hard_errors"] == 0 and not v["coverage_failures"]
-    assert verify_snapshot(synth.data.paths.clean)[0]
-    nv = v["symbols"]["NVDA"]
-    assert nv["jumps_flagged"] == []  # the split is explained, not flagged
-
-
-def test_synthetic_is_deterministic(synth):
-    from tradebot.data.sources.synthetic import SyntheticSource
-
-    a = SyntheticSource(synth.data.synthetic, synth.universe)
-    b = SyntheticSource(synth.data.synthetic, synth.universe)
-    s, e = datetime(2024, 3, 1, tzinfo=timezone.utc), datetime(2024, 3, 5, tzinfo=timezone.utc)
-    assert a.fetch_bars("AAPL", s, e).equals(b.fetch_bars("AAPL", s, e))
-    assert np.isclose(a.fetch_daily("AAPL", s, e)["close"][-1], a.fetch_bars("AAPL", s, e)["close"][-1])
+def test_bars_frame_from_alpaca_multi_symbol():
+    idx = pd.MultiIndex.from_tuples([("AAPL", pd.Timestamp("2024-01-02 14:30", tz="UTC")), ("SPY", pd.Timestamp("2024-01-02 14:30", tz="UTC"))],
+                                    names=["symbol", "timestamp"])
+    pdf = pd.DataFrame({"open": [1.0, 2], "high": [1.0, 2], "low": [1.0, 2], "close": [1.0, 2], "volume": [10.0, 20], "trade_count": [1.0, 2], "vwap": [1.0, 2]}, index=idx)
+    df = bars_frame_from_alpaca(pdf, None)
+    assert df["symbol"].to_list() == ["AAPL", "SPY"]
+    assert str(df["ts"].dtype) == "Datetime(time_unit='us', time_zone='UTC')"
+    assert bars_frame_from_alpaca(None, None).height == 0
 
 
-def test_partial_month_is_never_marked_complete(tmp_path):
-    from tradebot.config import load_config
-    from tradebot.data.ingest import ingest
-    from tradebot.data.schema import BAR_COLUMNS, DIVIDEND_COLUMNS, NEWS_COLUMNS, SPLIT_COLUMNS, empty
+def test_alpaca_news_and_splits_parsing_with_fake_clients():
+    from types import SimpleNamespace
 
-    class Fake:
-        name, calls_per_chunk = "fake", 0
-        fetch_bars = staticmethod(lambda *a: empty(BAR_COLUMNS))
-        fetch_daily = staticmethod(lambda *a: empty(BAR_COLUMNS))
-        fetch_news = staticmethod(lambda *a: empty(NEWS_COLUMNS))
-        fetch_splits = staticmethod(lambda *a: empty(SPLIT_COLUMNS))
-        fetch_dividends = staticmethod(lambda *a: empty(DIVIDEND_COLUMNS))
+    src = AlpacaSource.__new__(AlpacaSource)
+    src.feed = "iex"
+    split = SimpleNamespace(model_dump=lambda: {"symbol": "NVDA", "ex_date": "2024-06-10", "new_rate": 10, "old_rate": 1})
+    src.corp = SimpleNamespace(get_corporate_actions=lambda req: SimpleNamespace(data={"forward_splits": [split], "reverse_splits": []}))
+    news = [{"id": 1, "headline": "h", "summary": "s", "source": "x", "created_at": datetime(2024, 1, 2, 15, tzinfo=timezone.utc), "symbols": ["AAPL", "MSFT", "ZZZ"]}]
+    src.news = SimpleNamespace(get_news=lambda req: SimpleNamespace(data={"news": news}))
+    s, e = datetime(2024, 1, 1, tzinfo=timezone.utc), datetime(2024, 12, 31, tzinfo=timezone.utc)
+    assert src.fetch_splits(["NVDA"], s, e)["ratio"].to_list() == [10.0]
+    n = src.fetch_news(["AAPL", "MSFT"], s, e)
+    assert sorted(n["symbol"].to_list()) == ["AAPL", "MSFT"]  # unrequested symbols dropped
 
-    cfg = load_config(base=tmp_path)
-    ingest(cfg, Fake(), ["AAPL"], date(2023, 12, 1), date(2024, 1, 16), news=False, progress=False)
-    m = Manifest(tmp_path / "data/raw/_manifest.json")
-    assert m.done("bars/AAPL/2023-12")          # full month, in the past
-    assert not m.done("bars/AAPL/2024-01")      # range ended mid-month: must be re-fetched next run
+
+def test_alpaca_from_env_requires_keys(monkeypatch, tmp_path):
+    import tradebot.data.sources.alpaca as alpaca_mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(alpaca_mod, "_load_dotenv", lambda *a, **k: None)  # never read the real .env in tests
+    monkeypatch.delenv("ALPACA_API_KEY", raising=False)
+    monkeypatch.delenv("ALPACA_SECRET_KEY", raising=False)
+    with pytest.raises(RuntimeError):
+        AlpacaSource.from_env()
+
+
+def test_no_trading_client_anywhere_in_source():
+    """Safety: nothing in this repo may import a broker/trading client or call an order endpoint."""
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parents[1] / "src"
+    bad = re.compile(r"alpaca\.trading|TradingClient|submit_order|MarketOrderRequest|paper-api\.alpaca|api\.alpaca\.markets/v2/orders")
+    hits = [str(p) for p in root.rglob("*.py") if bad.search(p.read_text())]
+    assert hits == []

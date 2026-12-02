@@ -4,13 +4,8 @@ __pycache__/
 .env
 /data/
 /data_synth/
-/runs/
-/runs_synth/
-/mlruns/
 .coverage
 .coverage.json
 .hypothesis/
 .pytest_cache/
 *.egg-info/
-readiness_report*.json
-readiness_report*.md

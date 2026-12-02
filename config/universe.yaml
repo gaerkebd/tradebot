@@ -1,6 +1,4 @@
-# Fixed research universe (~50 liquid US symbols).
-# KNOWN BIAS: survivorship. Single stocks are today's large caps; results on them
-# are optimistic. ETFs carry little of this bias. Every report labels it.
+# Paper-trading universe (~50 liquid US symbols).
 market_proxies: [SPY, QQQ]
 
 etfs:

@@ -23,12 +23,6 @@ SPLIT_COLUMNS: dict[str, pl.DataType] = {
     "ratio": pl.Float64,  # new shares per old share; 10.0 = 10-for-1, 0.1 = 1-for-10 reverse
 }
 
-DIVIDEND_COLUMNS: dict[str, pl.DataType] = {
-    "symbol": pl.String,
-    "ex_date": pl.Date,
-    "rate": pl.Float64,
-}
-
 NEWS_COLUMNS: dict[str, pl.DataType] = {
     "id": pl.Int64,
     "symbol": pl.String,
@@ -36,15 +30,6 @@ NEWS_COLUMNS: dict[str, pl.DataType] = {
     "headline": pl.String,
     "summary": pl.String,
     "source": pl.String,
-}
-
-LABEL_COLUMNS: dict[str, pl.DataType] = {
-    "id": pl.Int64,
-    "sentiment": pl.Float64,
-    "event_type": pl.String,
-    "relevance": pl.Float64,
-    "model": pl.String,
-    "prompt_version": pl.String,
 }
 
 

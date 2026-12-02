@@ -1,4 +1,4 @@
-"""Deterministic synthetic market used for offline development and the readiness gate.
+"""Deterministic synthetic market used for offline replay and the tests.
 
 It mimics the properties that break naive pipelines: a market factor plus sector and
 idiosyncratic noise, U-shaped intraday volatility and volume, overnight gaps, volatility
@@ -10,7 +10,7 @@ It also plants two small, known edges so the gate can run a *positive control*:
   * a post-publication drift in the direction of a headline's tone, and
   * end-of-day market momentum in ETFs: the last half hour drifts with the day's return so far
     (the published hedging-flow effect).
-If the training loop cannot find these, it cannot be trusted to find real ones.
+If the training pipeline cannot find these, it cannot be trusted to find real ones.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import polars as pl
 from scipy.signal import lfilter
 
 from tradebot.data.calendar import minute_grid, sessions
-from tradebot.data.schema import BAR_COLUMNS, DIVIDEND_COLUMNS, NEWS_COLUMNS, SPLIT_COLUMNS, conform, empty
+from tradebot.data.schema import BAR_COLUMNS, NEWS_COLUMNS, SPLIT_COLUMNS, conform, empty
 
 SIGMA_MIN = 0.012 / np.sqrt(390)  # ~1.2% daily vol spread over 390 minutes
 MOMENTUM_KAPPA = 0.12
@@ -179,32 +179,10 @@ class SyntheticSource:
     def _slice(df: pl.DataFrame, col: str, start: datetime, end: datetime) -> pl.DataFrame:
         return df.filter((pl.col(col) >= start) & (pl.col(col) < end))
 
-    def fetch_bars(self, symbol, start, end):
+    def fetch_bars(self, symbols, start, end, feed: str | None = None):
         self._ensure()
-        if symbol not in self._bars:
-            return empty(BAR_COLUMNS)
-        return self._slice(self._bars[symbol], "ts", start, end)
-
-    def fetch_daily(self, symbol, start, end):
-        m = self.fetch_bars(symbol, start, end)
-        if m.is_empty():
-            return empty(BAR_COLUMNS)
-        d = (
-            m.with_columns(pl.col("ts").dt.convert_time_zone("America/New_York").dt.date().alias("_d"))
-            .group_by("symbol", "_d")
-            .agg(
-                pl.col("ts").min(),
-                pl.col("open").first(),
-                pl.col("high").max(),
-                pl.col("low").min(),
-                pl.col("close").last(),
-                pl.col("volume").sum(),
-                ((pl.col("vwap") * pl.col("volume")).sum() / pl.col("volume").sum()).alias("vwap"),
-                pl.col("trade_count").sum(),
-            )
-            .sort("ts")
-        )
-        return conform(d, BAR_COLUMNS)
+        parts = [self._slice(self._bars[s], "ts", start, end) for s in symbols if s in self._bars]
+        return pl.concat(parts).sort("symbol", "ts") if parts else empty(BAR_COLUMNS)
 
     def fetch_splits(self, symbols, start, end):
         s = self.cfg.split
@@ -215,12 +193,9 @@ class SyntheticSource:
             return empty(SPLIT_COLUMNS)
         return conform(pl.DataFrame({"symbol": [s.symbol], "ex_date": [d.date()], "ratio": [s.ratio]}), SPLIT_COLUMNS)
 
-    def fetch_dividends(self, symbols, start, end):
-        return empty(DIVIDEND_COLUMNS)
-
-    def fetch_news(self, symbol, start, end):
+    def fetch_news(self, symbols, start, end):
         self._ensure()
-        return self._slice(self._news.filter(pl.col("symbol") == symbol), "created_at", start, end)
+        return self._slice(self._news.filter(pl.col("symbol").is_in(list(symbols))), "created_at", start, end)
 
 
 def tone_from_headline(headline: str) -> float | None:
